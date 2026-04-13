@@ -1,0 +1,777 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>交易记录 · Mia & Rocky</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f1117;
+      --card: #1a1d27;
+      --border: #2a2d3e;
+      --text: #e2e8f0;
+      --sub: #94a3b8;
+      --accent: #6366f1;
+      --up: #ef4444;
+      --down: #22c55e;
+      --warning: #f59e0b;
+      --neutral: #64748b;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: var(--bg); color: var(--text); font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif; font-size: 14px; min-height: 100vh; }
+
+    /* ── 顶栏 ── */
+    .topbar {
+      display: flex; align-items: center; gap: 16px;
+      padding: 14px 24px; background: var(--card); border-bottom: 1px solid var(--border);
+      position: sticky; top: 0; z-index: 100;
+    }
+    .topbar a { color: var(--sub); text-decoration: none; font-size: 13px; }
+    .topbar a:hover { color: var(--text); }
+    .topbar .title { font-size: 16px; font-weight: 600; color: var(--text); flex: 1; }
+    .topbar .clock { color: var(--sub); font-size: 13px; }
+
+    /* ── 布局 ── */
+    .layout { display: grid; grid-template-columns: 380px 1fr; gap: 20px; padding: 20px 24px; max-width: 1600px; margin: 0 auto; }
+    @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+
+    /* ── 卡片 ── */
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
+    .card-title { font-size: 15px; font-weight: 600; margin-bottom: 16px; display: flex; align-items: center; gap: 8px; }
+    .card-title .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+
+    /* ── 表单 ── */
+    .form-group { margin-bottom: 14px; }
+    .form-group label { display: block; color: var(--sub); font-size: 12px; margin-bottom: 6px; }
+    .form-group input, .form-group select, .form-group textarea {
+      width: 100%; padding: 9px 12px; background: var(--bg); border: 1px solid var(--border);
+      border-radius: 8px; color: var(--text); font-size: 14px; outline: none;
+      transition: border-color .2s;
+    }
+    .form-group input:focus, .form-group select:focus, .form-group textarea:focus {
+      border-color: var(--accent);
+    }
+    .form-group select option { background: var(--card); }
+    .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+
+    /* 买入/卖出 切换 */
+    .action-tabs { display: flex; gap: 8px; margin-bottom: 20px; }
+    .action-tab {
+      flex: 1; padding: 10px; border-radius: 8px; border: 1px solid var(--border);
+      background: transparent; color: var(--sub); cursor: pointer; font-size: 14px;
+      font-weight: 600; transition: all .2s; text-align: center;
+    }
+    .action-tab.active-buy { background: rgba(239,68,68,.15); border-color: var(--up); color: var(--up); }
+    .action-tab.active-sell { background: rgba(34,197,94,.15); border-color: var(--down); color: var(--down); }
+    .action-tab:not(.active-buy):not(.active-sell):hover { border-color: var(--accent); color: var(--text); }
+
+    /* 入场参考（仅卖出显示） */
+    #entry-section { display: none; }
+    .btn-submit {
+      width: 100%; padding: 11px; border: none; border-radius: 8px;
+      font-size: 15px; font-weight: 600; cursor: pointer; transition: opacity .2s;
+    }
+    .btn-submit:hover { opacity: .85; }
+    .btn-buy { background: var(--up); color: #fff; }
+    .btn-sell { background: var(--down); color: #fff; }
+
+    /* 股票搜索下拉 */
+    .search-wrap { position: relative; }
+    .search-dropdown {
+      position: absolute; top: 100%; left: 0; right: 0; z-index: 200;
+      background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+      max-height: 200px; overflow-y: auto; display: none;
+    }
+    .search-item { padding: 8px 12px; cursor: pointer; display: flex; gap: 10px; align-items: center; }
+    .search-item:hover { background: var(--border); }
+    .search-item .code { color: var(--sub); font-size: 12px; width: 60px; flex-shrink: 0; }
+
+    /* 快速填入来自持仓 */
+    .quick-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+    .quick-btn {
+      padding: 4px 10px; border-radius: 6px; border: 1px solid var(--border);
+      color: var(--sub); font-size: 12px; cursor: pointer; background: transparent;
+      transition: all .15s;
+    }
+    .quick-btn:hover { border-color: var(--accent); color: var(--text); }
+
+    /* ── 统计区（右侧） ── */
+    .right-col { display: flex; flex-direction: column; gap: 20px; }
+
+    /* KPI 卡片行 */
+    .kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+    @media (max-width: 1200px) { .kpi-row { grid-template-columns: repeat(2, 1fr); } }
+    .kpi-card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+    .kpi-card .kpi-label { color: var(--sub); font-size: 12px; margin-bottom: 6px; }
+    .kpi-card .kpi-value { font-size: 22px; font-weight: 700; }
+    .kpi-card .kpi-sub { color: var(--sub); font-size: 11px; margin-top: 4px; }
+    .green { color: var(--down); }
+    .red { color: var(--up); }
+    .yellow { color: var(--warning); }
+
+    /* 图表区 */
+    .charts-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 1100px) { .charts-row { grid-template-columns: 1fr; } }
+    .chart-wrap { height: 220px; position: relative; }
+
+    /* 明细表 */
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    thead th { padding: 10px 12px; text-align: left; color: var(--sub); font-weight: 500; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    tbody tr { border-bottom: 1px solid rgba(255,255,255,.04); transition: background .15s; }
+    tbody tr:hover { background: rgba(255,255,255,.03); }
+    tbody td { padding: 10px 12px; white-space: nowrap; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 600; }
+    .badge-buy { background: rgba(239,68,68,.15); color: var(--up); }
+    .badge-sell { background: rgba(34,197,94,.15); color: var(--down); }
+    .badge-reason { background: rgba(99,102,241,.15); color: #a5b4fc; }
+    .btn-del { background: transparent; border: none; color: var(--sub); cursor: pointer; font-size: 13px; padding: 2px 6px; border-radius: 4px; }
+    .btn-del:hover { color: var(--up); background: rgba(239,68,68,.1); }
+
+    /* toast */
+    .toast {
+      position: fixed; bottom: 24px; right: 24px; background: #1e293b; border: 1px solid var(--border);
+      border-radius: 10px; padding: 12px 20px; font-size: 14px; z-index: 9999;
+      opacity: 0; transform: translateY(10px); transition: all .3s; pointer-events: none;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    .toast.success { border-color: var(--down); color: var(--down); }
+    .toast.error { border-color: var(--up); color: var(--up); }
+
+    /* 空状态 */
+    .empty { text-align: center; padding: 40px; color: var(--sub); }
+    .empty .icon { font-size: 32px; margin-bottom: 10px; }
+
+    /* 原因分布小表 */
+    .reason-table { width: 100%; font-size: 12px; }
+    .reason-table td { padding: 5px 8px; }
+    .reason-bar { height: 6px; border-radius: 3px; background: var(--accent); margin-top: 4px; }
+
+    /* 分页/筛选 */
+    .filter-row { display: flex; gap: 10px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
+    .filter-row select { padding: 6px 10px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; color: var(--text); font-size: 13px; }
+    .filter-row .count { color: var(--sub); font-size: 12px; margin-left: auto; }
+  </style>
+</head>
+<body>
+
+<!-- 顶栏 -->
+<div class="topbar">
+  <a href="/">← 返回看板</a>
+  <span class="title">📋 交易记录</span>
+  <span class="clock" id="clock">--:--:--</span>
+</div>
+
+<div class="layout">
+  <!-- ══ 左侧：录入表单 ══ -->
+  <div>
+    <div class="card">
+      <div class="card-title"><span class="dot"></span>录入交易</div>
+
+      <!-- 买入 / 卖出 切换 -->
+      <div class="action-tabs">
+        <button class="action-tab active-buy" id="tab-buy" onclick="switchAction('buy')">买 入</button>
+        <button class="action-tab" id="tab-sell" onclick="switchAction('sell')">卖 出</button>
+      </div>
+
+      <!-- 从持仓快速填入 -->
+      <div id="quick-area" style="margin-bottom:14px;">
+        <div style="color:var(--sub);font-size:12px;margin-bottom:6px;">当前持仓快速填入</div>
+        <div class="quick-btns" id="quick-btns">
+          <span style="color:var(--sub);font-size:12px;">加载中…</span>
+        </div>
+      </div>
+
+      <!-- 股票搜索 -->
+      <div class="form-group">
+        <label>股票代码 / 名称</label>
+        <div class="search-wrap">
+          <input type="text" id="inp-search" placeholder="输入代码或名称搜索" autocomplete="off"
+                 oninput="onSearchInput()" onblur="setTimeout(()=>hideDropdown(),200)">
+          <div class="search-dropdown" id="search-dropdown"></div>
+        </div>
+        <input type="hidden" id="inp-code">
+        <input type="hidden" id="inp-name">
+      </div>
+
+      <div class="form-row">
+        <div class="form-group">
+          <label>交易日期</label>
+          <input type="date" id="inp-date">
+        </div>
+        <div class="form-group">
+          <label>成交价格 (元)</label>
+          <input type="number" id="inp-price" placeholder="0.00" step="0.01" min="0">
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label>股数（手，可选）</label>
+        <input type="number" id="inp-shares" placeholder="100" step="100" min="0">
+      </div>
+
+      <!-- 卖出专区 -->
+      <div id="entry-section">
+        <div class="form-row">
+          <div class="form-group">
+            <label>买入价（用于计算盈亏）</label>
+            <input type="number" id="inp-entry-price" placeholder="0.00" step="0.01" min="0">
+          </div>
+          <div class="form-group">
+            <label>买入日期</label>
+            <input type="date" id="inp-entry-date">
+          </div>
+        </div>
+        <div class="form-group">
+          <label>出场原因</label>
+          <select id="inp-reason">
+            <option value="">-- 选择出场原因 --</option>
+            <option value="止损">止损</option>
+            <option value="移动止盈">移动止盈</option>
+            <option value="P2早退出">P2早退出</option>
+            <option value="超时">超时</option>
+            <option value="手动卖出">手动卖出</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label>备注（可选）</label>
+        <input type="text" id="inp-note" placeholder="例如：突破失败 / 大盘不好">
+      </div>
+
+      <button class="btn-submit btn-buy" id="btn-submit" onclick="submitTrade()">
+        记录买入
+      </button>
+    </div>
+
+    <!-- 出场原因分布 -->
+    <div class="card" style="margin-top:16px;" id="reason-card">
+      <div class="card-title"><span class="dot"></span>出场原因分布</div>
+      <div id="reason-content"><div class="empty"><div class="icon">📊</div>暂无卖出记录</div></div>
+    </div>
+  </div>
+
+  <!-- ══ 右侧：统计看板 ══ -->
+  <div class="right-col">
+    <!-- KPI -->
+    <div class="kpi-row">
+      <div class="kpi-card">
+        <div class="kpi-label">总卖出笔数</div>
+        <div class="kpi-value" id="kpi-total">--</div>
+        <div class="kpi-sub" id="kpi-buys">买入记录 -- 条</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">胜率</div>
+        <div class="kpi-value green" id="kpi-winrate">--%</div>
+        <div class="kpi-sub" id="kpi-winloss">盈 -- / 亏 --</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">平均每笔盈亏</div>
+        <div class="kpi-value" id="kpi-avgpnl">--</div>
+        <div class="kpi-sub" id="kpi-avgwl">盈均 -- / 亏均 --</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">盈亏比</div>
+        <div class="kpi-value yellow" id="kpi-ratio">--</div>
+        <div class="kpi-sub">|平均盈| / |平均亏|</div>
+      </div>
+    </div>
+
+    <!-- 净值曲线 + 盈亏分布 -->
+    <div class="charts-row">
+      <div class="card">
+        <div class="card-title"><span class="dot"></span>实盘净值曲线</div>
+        <div class="chart-wrap"><canvas id="navChart"></canvas></div>
+      </div>
+      <div class="card">
+        <div class="card-title"><span class="dot"></span>盈亏分布</div>
+        <div class="chart-wrap"><canvas id="pnlChart"></canvas></div>
+      </div>
+    </div>
+
+    <!-- 月度盈亏 -->
+    <div class="card">
+      <div class="card-title"><span class="dot"></span>月度成绩</div>
+      <div class="chart-wrap" style="height:160px;"><canvas id="monthlyChart"></canvas></div>
+    </div>
+
+    <!-- 明细表 -->
+    <div class="card">
+      <div class="card-title"><span class="dot"></span>交易明细</div>
+      <div class="filter-row">
+        <select id="filter-action" onchange="renderTable()">
+          <option value="">全部操作</option>
+          <option value="buy">买入</option>
+          <option value="sell">卖出</option>
+        </select>
+        <select id="filter-reason" onchange="renderTable()">
+          <option value="">全部原因</option>
+          <option value="止损">止损</option>
+          <option value="移动止盈">移动止盈</option>
+          <option value="P2早退出">P2早退出</option>
+          <option value="超时">超时</option>
+          <option value="手动卖出">手动卖出</option>
+        </select>
+        <span class="count" id="table-count">共 0 条</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>操作</th><th>代码</th><th>名称</th><th>日期</th>
+              <th>入场价</th><th>现价</th><th>盈亏%</th><th>持仓(交易日)</th>
+              <th>原因</th><th>备注</th><th></th>
+            </tr>
+          </thead>
+          <tbody id="trade-tbody"></tbody>
+        </table>
+        <div id="table-empty" class="empty" style="display:none;">
+          <div class="icon">📭</div>暂无记录，点击左侧录入
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Toast -->
+<div class="toast" id="toast"></div>
+
+<script>
+// ── 全局数据 ──
+let allTrades = [];
+let positions = [];
+let stockList = [];
+let currentAction = 'buy';
+let navChartInst, pnlChartInst, monthlyChartInst;
+
+// ── 初始化 ──
+document.addEventListener('DOMContentLoaded', async () => {
+  setTodayDate();
+  startClock();
+  await Promise.all([loadPositions(), loadStockList()]);
+  await refreshAll();
+});
+
+function setTodayDate() {
+  const today = new Date().toISOString().split('T')[0];
+  document.getElementById('inp-date').value = today;
+}
+
+function startClock() {
+  const el = document.getElementById('clock');
+  setInterval(() => { el.textContent = new Date().toLocaleTimeString('zh-CN'); }, 1000);
+}
+
+// ── 切换买入/卖出 ──
+function switchAction(action) {
+  currentAction = action;
+  const btnB = document.getElementById('tab-buy');
+  const btnS = document.getElementById('tab-sell');
+  const entrySection = document.getElementById('entry-section');
+  const submitBtn = document.getElementById('btn-submit');
+  if (action === 'buy') {
+    btnB.className = 'action-tab active-buy';
+    btnS.className = 'action-tab';
+    entrySection.style.display = 'none';
+    submitBtn.textContent = '记录买入';
+    submitBtn.className = 'btn-submit btn-buy';
+  } else {
+    btnB.className = 'action-tab';
+    btnS.className = 'action-tab active-sell';
+    entrySection.style.display = 'block';
+    submitBtn.textContent = '记录卖出';
+    submitBtn.className = 'btn-submit btn-sell';
+  }
+}
+
+// ── 加载持仓快捷按钮 ──
+async function loadPositions() {
+  try {
+    const r = await fetch('/api/positions');
+    const d = await r.json();
+    if (d.success && d.positions) {
+      positions = d.positions;
+      renderQuickBtns();
+    }
+  } catch(e) {}
+}
+
+function renderQuickBtns() {
+  const wrap = document.getElementById('quick-btns');
+  if (!positions.length) { wrap.innerHTML = '<span style="color:var(--sub);font-size:12px;">暂无持仓</span>'; return; }
+  wrap.innerHTML = positions.map(p =>
+    `<button class="quick-btn" onclick="fillFromPosition('${p.code}','${p.name}',${p.entry_price},'${p.entry_date||''}')">
+      ${p.name}(${p.code})
+    </button>`
+  ).join('');
+}
+
+function fillFromPosition(code, name, entryPrice, entryDate) {
+  document.getElementById('inp-search').value = `${name}(${code})`;
+  document.getElementById('inp-code').value = code;
+  document.getElementById('inp-name').value = name;
+  if (currentAction === 'sell') {
+    document.getElementById('inp-entry-price').value = entryPrice;
+    if (entryDate) {
+      // entryDate 可能是 '20260324' 格式
+      if (entryDate.length === 8) {
+        entryDate = `${entryDate.slice(0,4)}-${entryDate.slice(4,6)}-${entryDate.slice(6,8)}`;
+      }
+      document.getElementById('inp-entry-date').value = entryDate;
+    }
+  }
+}
+
+// ── 股票搜索 ──
+async function loadStockList() {
+  try {
+    const r = await fetch('/api/stock_list');
+    const d = await r.json();
+    if (d.success) stockList = d.data || [];
+  } catch(e) {}
+}
+
+function onSearchInput() {
+  const q = document.getElementById('inp-search').value.trim();
+  const dd = document.getElementById('search-dropdown');
+  if (!q || q.length < 1) { dd.style.display = 'none'; return; }
+  const ql = q.toLowerCase();
+  const hits = stockList.filter(s => s.name.toLowerCase().includes(ql) || s.code.includes(q)).slice(0, 12);
+  if (!hits.length) { dd.style.display = 'none'; return; }
+  dd.innerHTML = hits.map(s =>
+    `<div class="search-item" onmousedown="selectStock('${s.code}','${s.name}')">
+      <span class="code">${s.code}</span><span>${s.name}</span>
+    </div>`
+  ).join('');
+  dd.style.display = 'block';
+}
+
+function selectStock(code, name) {
+  document.getElementById('inp-search').value = `${name}(${code})`;
+  document.getElementById('inp-code').value = code;
+  document.getElementById('inp-name').value = name;
+  document.getElementById('search-dropdown').style.display = 'none';
+}
+
+function hideDropdown() {
+  document.getElementById('search-dropdown').style.display = 'none';
+}
+
+// ── 提交交易 ──
+async function submitTrade() {
+  const code = document.getElementById('inp-code').value.trim() || document.getElementById('inp-search').value.trim();
+  const name = document.getElementById('inp-name').value.trim() || '';
+  const date = document.getElementById('inp-date').value;
+  const price = parseFloat(document.getElementById('inp-price').value);
+  const shares = parseInt(document.getElementById('inp-shares').value) || 0;
+  const note = document.getElementById('inp-note').value.trim();
+
+  if (!code || !date || !price || price <= 0) {
+    showToast('请填写代码、日期和价格', 'error'); return;
+  }
+
+  const body = { action: currentAction, code, name, date, price, shares, note };
+
+  if (currentAction === 'buy') {
+    // 买入时，成交价格即为买入价（entry_price），用于后续计算盈亏
+    body.entry_price = price;
+    body.entry_date = date;
+  } else if (currentAction === 'sell') {
+    body.entry_price = parseFloat(document.getElementById('inp-entry-price').value) || 0;
+    body.entry_date = document.getElementById('inp-entry-date').value;
+    body.reason = document.getElementById('inp-reason').value;
+  }
+
+  try {
+    const r = await fetch('/api/trades', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
+    const d = await r.json();
+    if (d.success) {
+      showToast(`已记录${currentAction==='buy'?'买入':'卖出'}：${name||code} @ ${price}`, 'success');
+      clearForm();
+      await refreshAll();
+    } else {
+      showToast(d.error || '提交失败', 'error');
+    }
+  } catch(e) {
+    showToast('网络错误', 'error');
+  }
+}
+
+function clearForm() {
+  document.getElementById('inp-search').value = '';
+  document.getElementById('inp-code').value = '';
+  document.getElementById('inp-name').value = '';
+  document.getElementById('inp-price').value = '';
+  document.getElementById('inp-shares').value = '';
+  document.getElementById('inp-note').value = '';
+  document.getElementById('inp-entry-price').value = '';
+  document.getElementById('inp-entry-date').value = '';
+  document.getElementById('inp-reason').value = '';
+  setTodayDate();
+}
+
+// ── 删除 ──
+async function deleteTrade(id) {
+  if (!confirm('确定删除这条记录？')) return;
+  try {
+    const r = await fetch(`/api/trades/${id}`, { method: 'DELETE' });
+    const d = await r.json();
+    if (d.success) { showToast('已删除', 'success'); await refreshAll(); }
+    else showToast(d.error || '删除失败', 'error');
+  } catch(e) { showToast('网络错误', 'error'); }
+}
+
+// ── 刷新所有数据 ──
+async function refreshAll() {
+  try {
+    const [tradesResp, statsResp] = await Promise.all([
+      fetch('/api/trades').then(r=>r.json()),
+      fetch('/api/trades/stats').then(r=>r.json()),
+    ]);
+    if (tradesResp.success) allTrades = tradesResp.data || [];
+    renderTable();
+    if (statsResp.success) renderStats(statsResp.stats);
+  } catch(e) {}
+}
+
+// ── 计算交易日天数 ──
+function calcTradingDays(dateStr1, dateStr2) {
+  // dateStr格式: 'YYYY-MM-DD' 或 'YYYYMMDD'
+  if (!dateStr1 || !dateStr2) return null;
+  try {
+    let d1, d2;
+    if (dateStr1.length === 8) {
+      d1 = new Date(dateStr1.slice(0,4), parseInt(dateStr1.slice(4,6))-1, dateStr1.slice(6,8));
+    } else {
+      d1 = new Date(dateStr1);
+    }
+    if (dateStr2.length === 8) {
+      d2 = new Date(dateStr2.slice(0,4), parseInt(dateStr2.slice(4,6))-1, dateStr2.slice(6,8));
+    } else {
+      d2 = new Date(dateStr2);
+    }
+    if (isNaN(d1.getTime()) || isNaN(d2.getTime())) return null;
+    // 简化交易日估算：排除周末
+    let days = 0;
+    let cur = new Date(d1);
+    cur.setDate(cur.getDate() + 1); // 从entry_date的下一天开始
+    while (cur <= d2) {
+      const dow = cur.getDay();
+      if (dow !== 0 && dow !== 6) days++;
+      cur.setDate(cur.getDate() + 1);
+    }
+    return days;
+  } catch(e) { return null; }
+}
+
+// ── 渲染明细表 ──
+function renderTable() {
+  const filterAction = document.getElementById('filter-action').value;
+  const filterReason = document.getElementById('filter-reason').value;
+  let rows = [...allTrades];
+  if (filterAction) rows = rows.filter(t => t.action === filterAction);
+  if (filterReason) rows = rows.filter(t => (t.reason||'') === filterReason);
+  document.getElementById('table-count').textContent = `共 ${rows.length} 条`;
+  const tbody = document.getElementById('trade-tbody');
+  const empty = document.getElementById('table-empty');
+  if (!rows.length) { tbody.innerHTML = ''; empty.style.display = 'block'; return; }
+  empty.style.display = 'none';
+  const today = new Date().toISOString().split('T')[0];
+  tbody.innerHTML = rows.map(t => {
+    const isBuy = t.action === 'buy';
+    // 计算盈亏：卖出记录用pnl_pct，买入记录用浮动盈亏（如果有current_price）
+    let pnl_pct = t.pnl_pct;
+    if (pnl_pct == null && t.entry_price && t.current_price) {
+      // 买入记录：浮动盈亏 = (现价 - 入场价) / 入场价
+      pnl_pct = ((t.current_price - t.entry_price) / t.entry_price) * 100;
+    }
+    const pnlColor = pnl_pct == null ? '' : (pnl_pct > 0 ? 'red' : (pnl_pct < 0 ? 'green' : ''));
+    const pnlStr = pnl_pct != null ? `<span class="${pnlColor}">${pnl_pct > 0 ? '+' : ''}${pnl_pct.toFixed(2)}%</span>` : '--';
+    
+    // 入场价：不管买入还是卖出，都显示 entry_price
+    const entryPrice = t.entry_price || '--';
+    // 现价：买入记录显示 current_price，卖出记录显示成交价（卖出价）
+    const currentPrice = isBuy ? (t.current_price || '--') : (t.price || '--');
+    
+    // 持仓(交易日)：动态计算
+    let holdDays = t.hold_days;
+    if (isBuy && t.entry_date) {
+      // 买入记录：用当前日期和entry_date动态计算
+      const dynamicDays = calcTradingDays(t.entry_date, today);
+      holdDays = dynamicDays;
+    }
+    
+    return `<tr>
+      <td><span class="badge ${isBuy?'badge-buy':'badge-sell'}">${isBuy?'买入':'卖出'}</span></td>
+      <td>${t.code||'--'}</td>
+      <td>${t.name||'--'}</td>
+      <td>${t.date||'--'}</td>
+      <td>${entryPrice !== '--' ? '¥'+Number(entryPrice).toFixed(2) : '--'}</td>
+      <td>${currentPrice !== '--' ? '¥'+Number(currentPrice).toFixed(2) : '--'}</td>
+      <td>${pnlStr}</td>
+      <td>${holdDays != null ? holdDays+'天' : '--'}</td>
+      <td>${t.reason ? `<span class="badge badge-reason">${t.reason}</span>` : '--'}</td>
+      <td style="color:var(--sub);max-width:120px;overflow:hidden;text-overflow:ellipsis;">${t.note||''}</td>
+      <td><button class="btn-del" onclick="deleteTrade('${t.id}')">✕</button></td>
+    </tr>`;
+  }).join('');
+}
+
+// ── 渲染统计 ──
+function renderStats(stats) {
+  if (!stats) return;
+  // KPI
+  const totalBuys = allTrades.filter(t=>t.action==='buy').length;
+  document.getElementById('kpi-total').textContent = stats.total_sell;
+  document.getElementById('kpi-buys').textContent = `买入记录 ${totalBuys} 条`;
+  const wrEl = document.getElementById('kpi-winrate');
+  wrEl.textContent = stats.win_rate + '%';
+  wrEl.className = 'kpi-value ' + (stats.win_rate >= 50 ? 'green' : 'red');
+  document.getElementById('kpi-winloss').textContent = `盈 ${stats.win_count} / 亏 ${stats.loss_count}`;
+  const avgEl = document.getElementById('kpi-avgpnl');
+  avgEl.textContent = (stats.avg_pnl_pct > 0 ? '+' : '') + stats.avg_pnl_pct + '%';
+  avgEl.className = 'kpi-value ' + (stats.avg_pnl_pct > 0 ? 'red' : (stats.avg_pnl_pct < 0 ? 'green' : ''));
+  document.getElementById('kpi-avgwl').textContent = `盈均 +${stats.avg_win_pct}% / 亏均 ${stats.avg_loss_pct}%`;
+  document.getElementById('kpi-ratio').textContent = stats.pnl_ratio;
+
+  // 出场原因分布
+  renderReasonDistrib(stats.by_reason);
+
+  // 图表
+  renderNavChart(stats.nav_series || []);
+  renderPnlChart(stats.detail || []);
+  renderMonthlyChart(stats.monthly || []);
+}
+
+function renderReasonDistrib(byReason) {
+  const el = document.getElementById('reason-content');
+  if (!byReason || !byReason.length) {
+    el.innerHTML = '<div class="empty"><div class="icon">📊</div>暂无卖出记录</div>';
+    return;
+  }
+  const maxCount = Math.max(...byReason.map(r => r.count));
+  el.innerHTML = `<table class="reason-table">
+    <tr style="color:var(--sub);font-size:11px;"><td>出场原因</td><td>笔数</td><td>胜率</td><td>均盈亏</td></tr>
+    ${byReason.map(r => `
+    <tr>
+      <td><span class="badge badge-reason">${r.reason}</span></td>
+      <td>${r.count}</td>
+      <td class="${r.win_rate>=50?'green':'red'}">${r.win_rate}%</td>
+      <td class="${r.avg_pnl>0?'red':(r.avg_pnl<0?'green':'')}">${r.avg_pnl>0?'+':''}${r.avg_pnl}%</td>
+    </tr>
+    <tr><td colspan="4"><div class="reason-bar" style="width:${Math.round(r.count/maxCount*100)}%;background:${r.avg_pnl>0?'var(--up)':'var(--down)'}"></div></td></tr>
+    `).join('')}
+  </table>`;
+}
+
+// ── Chart.js 图表 ──
+function destroyChart(inst) { if (inst) { try { inst.destroy(); } catch(e){} } }
+
+function renderNavChart(series) {
+  destroyChart(navChartInst);
+  const ctx = document.getElementById('navChart').getContext('2d');
+  if (!series.length) {
+    ctx.clearRect(0,0,400,220);
+    ctx.fillStyle = '#64748b'; ctx.font = '13px sans-serif'; ctx.textAlign='center';
+    ctx.fillText('暂无数据', 200, 110);
+    return;
+  }
+  navChartInst = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels: series.map(s => s.date),
+      datasets: [{
+        label: '实盘净值',
+        data: series.map(s => s.nav),
+        borderColor: '#6366f1', backgroundColor: 'rgba(99,102,241,.1)',
+        borderWidth: 2, fill: true, tension: 0.3, pointRadius: 3,
+        pointBackgroundColor: series.map(s => s.pnl_pct > 0 ? '#ef4444' : '#22c55e'),
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false },
+        tooltip: { callbacks: { label: ctx => `净值 ${ctx.raw}（${ctx.chart.data.datasets[0].data[ctx.dataIndex]>100?'+':''}${(ctx.raw-100).toFixed(1)}%）` } }
+      },
+      scales: {
+        x: { ticks: { color: '#64748b', maxTicksLimit: 6 }, grid: { color: '#1e293b' } },
+        y: { ticks: { color: '#64748b' }, grid: { color: '#1e293b' } }
+      }
+    }
+  });
+}
+
+function renderPnlChart(sells) {
+  destroyChart(pnlChartInst);
+  const ctx = document.getElementById('pnlChart').getContext('2d');
+  if (!sells.length) { ctx.clearRect(0,0,400,220); ctx.fillStyle='#64748b'; ctx.font='13px sans-serif'; ctx.textAlign='center'; ctx.fillText('暂无数据',200,110); return; }
+  // 盈亏分布直方图
+  const bins = [-20,-15,-10,-5,0,5,10,15,20,25];
+  const labels = bins.slice(0,-1).map((b,i) => `${b}%~${bins[i+1]}%`);
+  const counts = Array(bins.length-1).fill(0);
+  sells.forEach(t => {
+    const p = t.pnl_pct;
+    for (let i=0;i<bins.length-1;i++) { if (p>=bins[i] && p<bins[i+1]) { counts[i]++; break; } }
+  });
+  pnlChartInst = new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [{
+        label: '笔数',
+        data: counts,
+        backgroundColor: labels.map(l => l.startsWith('-') ? '#22c55e' : '#ef4444'),
+        borderRadius: 4,
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { ticks: { color: '#64748b', font: { size: 10 } }, grid: { color: '#1e293b' } },
+        y: { ticks: { color: '#64748b', stepSize: 1 }, grid: { color: '#1e293b' } }
+      }
+    }
+  });
+}
+
+function renderMonthlyChart(monthly) {
+  destroyChart(monthlyChartInst);
+  const ctx = document.getElementById('monthlyChart').getContext('2d');
+  if (!monthly.length) { ctx.clearRect(0,0,400,160); ctx.fillStyle='#64748b'; ctx.font='13px sans-serif'; ctx.textAlign='center'; ctx.fillText('暂无数据',200,80); return; }
+  monthlyChartInst = new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels: monthly.map(m => m.month),
+      datasets: [{
+        label: '月均盈亏%',
+        data: monthly.map(m => m.avg_pnl),
+        backgroundColor: monthly.map(m => m.avg_pnl >= 0 ? 'rgba(239,68,68,.7)' : 'rgba(34,197,94,.7)'),
+        borderRadius: 4,
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false },
+        tooltip: { callbacks: { label: ctx => `均盈亏 ${ctx.raw>0?'+':''}${ctx.raw}%，共${monthly[ctx.dataIndex].count}笔` } }
+      },
+      scales: {
+        x: { ticks: { color: '#64748b' }, grid: { color: '#1e293b' } },
+        y: { ticks: { color: '#64748b', callback: v => v+'%' }, grid: { color: '#1e293b' } }
+      }
+    }
+  });
+}
+
+// ── Toast ──
+function showToast(msg, type='success') {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.className = `toast show ${type}`;
+  setTimeout(() => { el.className = 'toast'; }, 3000);
+}
+</script>
+</body>
+</html>

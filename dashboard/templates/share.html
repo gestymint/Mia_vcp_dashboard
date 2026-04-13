@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mia & Rocky 策略看板 {{time}}</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;background:#0d1117;color:#c9d1d9;min-height:100vh;line-height:1.5}
+.header{background:linear-gradient(135deg,#161b22 0%,#1c2333 100%);border-bottom:1px solid #30363d;padding:14px 24px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+.header-left{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.header h1{font-size:18px;color:#f0f6fc;font-weight:600}
+.header-right{display:flex;align-items:center;gap:10px;font-size:13px;color:#8b949e}
+.badge{display:inline-block;padding:2px 8px;border-radius:12px;font-size:12px;font-weight:600}
+.badge-green{background:#1a3a2a;color:#3fb950}
+.badge-red{background:#3a1a1a;color:#f85149}
+.badge-blue{background:#1a2a3a;color:#58a6ff}
+.badge-yellow{background:#3a2a1a;color:#d29922}
+.badge-gray{background:#21262d;color:#8b949e}
+.main{padding:16px 20px;max-width:1400px;margin:0 auto;width:100%}
+.section{margin-bottom:20px}
+.section-title{font-size:14px;font-weight:600;color:#f0f6fc;margin-bottom:10px;display:flex;align-items:center;gap:6px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
+.card{background:#161b22;border:1px solid #30363d;border-radius:10px;padding:14px}
+.card-title{font-size:12px;color:#8b949e;margin-bottom:8px}
+.card-value{font-size:22px;font-weight:700;color:#f0f6fc}
+.card-sub{font-size:12px;color:#8b949e;margin-top:4px}
+.index-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}
+.index-card{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:12px;display:flex;justify-content:space-between;align-items:center}
+.index-info{}
+.index-name{font-size:13px;color:#f0f6fc;font-weight:500}
+.index-code{font-size:11px;color:#8b949e;margin-top:2px}
+.index-price{text-align:right}
+.price{font-size:18px;font-weight:700;color:#f0f6fc}
+.pct{font-size:13px;font-weight:600;margin-top:2px}
+.up{color:#f85149}
+.down{color:#3fb950}
+.flat{color:#8b949e}
+.data-table{width:100%;border-collapse:collapse;font-size:13px}
+.data-table th{text-align:left;padding:8px 10px;background:#21262d;color:#8b949e;border-bottom:1px solid #30363d;font-weight:500;font-size:11px}
+.data-table td{padding:8px 10px;border-bottom:1px solid #21262d;color:#c9d1d9}
+.data-table tr:hover td{background:#1c2333}
+.data-table .num{color:#8b949e;font-size:12px;width:30px}
+.data-table .name{font-weight:500;color:#f0f6fc}
+.data-table .code{color:#8b949e;font-size:12px}
+.data-table .pct{font-weight:600}
+.data-table .up{color:#f85149}
+.data-table .down{color:#3fb950}
+.rank-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.rank-section{}
+.rank-title{font-size:13px;font-weight:600;color:#f0f6fc;margin-bottom:8px;padding-bottom:6px;border-bottom:1px solid #30363d}
+.rank-list{list-style:none}
+.rank-item{display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid #21262d;font-size:12px}
+.rank-item .name{color:#f0f6fc;font-weight:500}
+.rank-item .pct{font-weight:600}
+.rank-item .up{color:#f85149}
+.rank-item .down{color:#3fb950}
+.sector-tags{display:flex;flex-wrap:wrap;gap:8px}
+.sector-tag{background:#21262d;border:1px solid #30363d;border-radius:16px;padding:4px 12px;font-size:12px;color:#c9d1d9}
+.sector-tag .hot{color:#f85149;font-weight:600;margin-right:4px}
+.positions{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
+.pos-card{background:#161b22;border:1px solid #30363d;border-radius:10px;padding:14px}
+.pos-name{font-size:14px;font-weight:600;color:#f0f6fc}
+.pos-code{font-size:11px;color:#8b949e;margin-top:2px}
+.pos-price{font-size:13px;color:#c9d1d9;margin-top:6px}
+.pos-pct{font-size:18px;font-weight:700;margin-top:4px}
+.pos-pct.up{color:#f85149}
+.pos-pct.down{color:#3fb950}
+.pos-pct.flat{color:#8b949e}
+.reports{list-style:none}
+.report-item{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid #21262d;font-size:13px}
+.report-item .name{color:#f0f6fc;font-weight:500}
+.report-item .time{color:#8b949e;font-size:12px}
+.news-list{list-style:none}
+.news-item{padding:8px 0;border-bottom:1px solid #21262d;font-size:13px;color:#c9d1d9;line-height:1.5}
+.news-item .src{color:#8b949e;font-size:11px;margin-bottom:2px}
+.flex-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media(max-width:768px){.flex-grid{grid-template-columns:1fr}.rank-grid{grid-template-columns:1fr}}
+.footer{padding:12px 20px;text-align:center;font-size:11px;color:#484f58;border-top:1px solid #21262d}
+</style>
+</head>
+<body>
+
+<div class="header">
+  <div class="header-left">
+    <h1>Mia & Rocky 策略看板</h1>
+    <span class="badge badge-blue">实时监控</span>
+  </div>
+  <div class="header-right">
+    <span>{{time}}</span>
+    <span>|</span>
+    <span>A股 {{market_status}}</span>
+  </div>
+</div>
+
+<div class="main">
+
+  <!-- 市场概览 -->
+  <div class="section">
+    <div class="section-title">市场概览</div>
+    <div class="cards">
+      <div class="card">
+        <div class="card-title">上涨</div>
+        <div class="card-value" style="color:#f85149">{{overview.up_count}}</div>
+        <div class="card-sub">{{overview.up_pct}}%</div>
+      </div>
+      <div class="card">
+        <div class="card-title">下跌</div>
+        <div class="card-value" style="color:#3fb950">{{overview.down_count}}</div>
+        <div class="card-sub">{{overview.down_pct}}%</div>
+      </div>
+      <div class="card">
+        <div class="card-title">涨停</div>
+        <div class="card-value" style="color:#f85149">{{overview.limit_up}}</div>
+      </div>
+      <div class="card">
+        <div class="card-title">跌停</div>
+        <div class="card-value" style="color:#3fb950">{{overview.limit_down}}</div>
+      </div>
+      <div class="card">
+        <div class="card-title">全市场成交额</div>
+        <div class="card-value">{{overview.total_amount}}亿</div>
+        <div class="card-sub">全市场 {{overview.total}} 只</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 指数 -->
+  <div class="section">
+    <div class="section-title">大盘指数</div>
+    <div class="index-grid">
+      {% for idx in indices %}
+      <div class="index-card">
+        <div class="index-info">
+          <div class="index-name">{{idx.name}}</div>
+          <div class="index-code">{{idx.code}}</div>
+        </div>
+        <div class="index-price">
+          <div class="price">{{idx.price}}</div>
+          <div class="pct {% if idx.pct_chg > 0 %}up{% elif idx.pct_chg < 0 %}down{% else %}flat{% endif %}">
+            {% if idx.pct_chg > 0 %}+{% endif %}{{idx.pct_chg}}%
+          </div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <!-- 涨跌榜 + 板块 -->
+  <div class="flex-grid">
+    <div class="section">
+      <div class="rank-title">涨幅榜 TOP10</div>
+      <div class="rank-list">
+        {% for s in top_stocks %}
+        <div class="rank-item">
+          <span class="name">{{s.name}}</span>
+          <span class="code" style="margin:0 8px;color:#8b949e">{{s.code}}</span>
+          <span class="pct up">+{{s.pct_chg}}%</span>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+    <div class="section">
+      <div class="rank-title">跌幅榜 TOP10</div>
+      <div class="rank-list">
+        {% for s in bottom_stocks %}
+        <div class="rank-item">
+          <span class="name">{{s.name}}</span>
+          <span class="code" style="margin:0 8px;color:#8b949e">{{s.code}}</span>
+          <span class="pct down">{{s.pct_chg}}%</span>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
+  <!-- 热门板块 -->
+  <div class="section">
+    <div class="section-title">热门板块</div>
+    <div class="sector-tags">
+      {% for sector in sectors %}
+      <div class="sector-tag">
+        <span class="hot">{{sector.pct}}%</span>
+        {{sector.name}}
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <!-- 持仓 -->
+  {% if positions %}
+  <div class="section">
+    <div class="section-title">持仓个股</div>
+    <div class="positions">
+      {% for pos in positions %}
+      <div class="pos-card">
+        <div class="pos-name">{{pos.name}}</div>
+        <div class="pos-code">{{pos.code}}</div>
+        <div class="pos-price">入场价 {{pos.entry}} | 现价 {{pos.price}}</div>
+        <div class="pos-pct {% if pos.pct > 0 %}up{% elif pos.pct < 0 %}down{% else %}flat{% endif %}">
+          {% if pos.pct > 0 %}+{% endif %}{{pos.pct}}%
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- 最新报告 -->
+  {% if reports %}
+  <div class="section">
+    <div class="section-title">最近报告</div>
+    <div class="reports">
+      {% for r in reports %}
+      <div class="report-item">
+        <span class="name">{{r.name}}</span>
+        <span class="time">{{r.time}}</span>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
+</div>
+
+<div class="footer">
+  Mia & Rocky 策略看板 | 生成时间: {{time}}
+</div>
+
+</body>
+</html>
