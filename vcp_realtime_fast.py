@@ -1,209 +1,285 @@
-import requests
+"""
+VCP1.1 实时选股脚本 (重写版)
+- 数据源: tushare replay daily API (原始 OHLCV，无预计算字段)
+- 评分算法: VCP1.1 白皮书公式（从原始数据自己计算所有指标）
+- 禁止硬编码：所有日期/参数从 API 动态获取
+"""
+import requests, json, time, os, sys
 import pandas as pd
 import numpy as np
-import json
-import os
-from concurrent.futures import ThreadPoolExecutor, as_completed
-import time
+from datetime import datetime, timedelta
 
-BASE_URL = 'https://ai-tool.indevs.in/tushare'
-API_KEY = 'huanghanchi'
-headers = {'X-API-Key': API_KEY}
+sys.stdout.reconfigure(encoding='utf-8')
 
-def calc_vcp_score(close, ma5, ma10, ma20, vol_ratio, range_5d, range_20d):
-    trend = 40 if (close > ma5 > ma10 > ma20) else (20 if close > ma20 else 0)
-    adr = range_20d / 20
-    mom = (15 if adr > 3 else (10 if adr > 2.5 else 0)) + (15 if range_5d < 5 else (10 if range_5d < 10 else 0))
-    vol_s = 20 if vol_ratio > 1.2 else (10 if vol_ratio > 1 else 0)
-    if ma20 > 0:
-        pct = (close - ma20) / ma20 * 100
-        pos = 10 if 5 < pct < 20 else (5 if 0 < pct < 30 else 0)
-    else:
-        pos = 0
-    return trend + mom + vol_s + pos  # VCP1.1无100分上限
+# ============ 配置 ============
+BASE_URL = "https://ai-tool.indevs.in/tushare"
+API_KEY = "huanghanchi"
+HEADERS = {"X-API-Key": API_KEY}
+TRADE_DATE = None  # 动态获取，不硬编码
 
-
-def fetch_stk_factor(ts_code):
-    """获取单只股票技术指标并计算 VCP1.1 评分"""
-    try:
-        r = requests.get(f'{BASE_URL}/pro/stk_factor',
-                        params={'ts_code': ts_code, 'limit': 65},
-                        headers=headers, timeout=30)
-        r.raise_for_status()
-        result = r.json()
-        if result['code'] != 0:
-            return None
-
-        fields = result['data']['fields']
-        row = result['data']['items'][0]
-        df = dict(zip(fields, row))
-
-        # 严格从 API 返回值读取交易日期，不用任何硬编码
-        trade_date = str(df['trade_date'])
-
-        close = float(df['close'])
-        ma5 = float(df['ma5'])
-        ma10 = float(df['ma10'])
-        ma20 = float(df['ma20'])
-        vol_ratio = float(df['volume_ratio'])
-        range_5d = float(df['range_5d'])
-        range_20d = float(df['range_20d'])
-
-        score = calc_vcp_score(close, ma5, ma10, ma20, vol_ratio, range_5d, range_20d)
-
-        return {
-            'ts_code': ts_code,
-            'trade_date': trade_date,  # 从 API 动态读取
-            'score': round(score, 1),
-            'close': close,
-            'open': float(df.get('open', close)),
-            'high': float(df.get('high', close)),
-            'low': float(df.get('low', close)),
-            'vol': float(df['vol']),
-            'ma5': round(ma5, 2),
-            'ma10': round(ma10, 2),
-            'ma20': round(ma20, 2),
-            'ma60': round(float(df['ma60']), 2),
-            'vol_ratio': round(vol_ratio, 3),
-            'range_5d': round(range_5d, 3),
-            'range_20d': round(range_20d, 3),
-            'pivot_high_60d': round(float(df['pivot_high_60d']), 2),
-            'breakout_proximity': round(float(df['breakout_proximity']), 3),
-        }
-    except Exception as e:
-        return None
-
+# ============ 工具函数 ============
 
 def get_latest_trade_date():
-    """从 stk_factor API 获取最近交易日期（数据按日期倒序，第一条即最新）"""
+    """从 stk_factor API 获取最近交易日期（返回最新一条数据的日期）"""
     try:
         r = requests.get(
-            f'{BASE_URL}/pro/stk_factor',
-            params={'ts_code': '000001.SZ', 'limit': 1},
-            headers=headers, timeout=30
+            f"{BASE_URL}/pro/stk_factor",
+            params={"ts_code": "000001.SZ", "limit": 1},
+            headers=HEADERS, timeout=30
         )
-        data = r.json()
-        if data.get('code') == 0 and data.get('data', {}).get('items'):
-            fields = data['data']['fields']
-            row = data['data']['items'][0]
-            d = dict(zip(fields, row))
-            return d.get('trade_date')
+        d = r.json()
+        if d.get("code") == 0 and d.get("data"):
+            fields = d["data"]["fields"]
+            row = d["data"]["items"][0]
+            return dict(zip(fields, row)).get("trade_date")
     except Exception as e:
-        print(f"[WARN] 自动获取交易日失败: {e}")
+        print(f"[WARN] get_latest_trade_date failed: {e}")
     return None
 
 
+def get_stock_list(trade_date):
+    """获取全市场股票列表（去掉B股/北交所/ST）"""
+    try:
+        r = requests.get(
+            f"{BASE_URL}/pro/daily_fullmarket",
+            params={"trade_date": trade_date, "limit": 10000},
+            headers=HEADERS, timeout=60
+        )
+        d = r.json()
+        if d.get("code") == 0 and d.get("data"):
+            data = d["data"]
+            if isinstance(data, list):
+                items = data
+            else:
+                items = data.get("items", [])
+            stocks = []
+            for row in items:
+                if isinstance(row, dict):
+                    ts = row.get("ts_code", "")
+                else:
+                    continue
+                if ts.endswith(".SH") or ts.endswith(".SZ"):
+                    if not any(x in ts for x in ["BJ.", "ST", "退", "B."]):
+                        stocks.append(ts)
+            return stocks
+    except Exception as e:
+        print(f"[ERROR] get_stock_list failed: {e}")
+    return []
+
+
+def get_daily_history(ts_code, end_date, lookback=65):
+    """从 daily API 获取历史数据（指定截止日期，自动往前取lookback天）"""
+    try:
+        r = requests.get(
+            f"{BASE_URL}/pro/daily",
+            params={"ts_code": ts_code, "end_date": end_date, "limit": lookback},
+            headers=HEADERS, timeout=30
+        )
+        d = r.json()
+        if d.get("code") != 0:
+            return None
+        data = d["data"]
+        if isinstance(data, list):
+            items = data
+            fields = ["ts_code","trade_date","open","high","low","close","pre_close","change","pct_chg","vol","amount"]
+        else:
+            items = data.get("items", [])
+            fields = data.get("fields", [])
+        if not items:
+            return None
+        df = pd.DataFrame(items, columns=fields)
+        for c in ["open", "high", "low", "close", "vol"]:
+            df[c] = pd.to_numeric(df[c], errors="coerce")
+        df["trade_date"] = df["trade_date"].astype(str)
+        # 按日期升序排列
+        return df.sort_values("trade_date").reset_index(drop=True)
+    except Exception:
+        return None
+
+
+def calc_vcp_score(df):
+    """
+    VCP1.1 白皮书公式 — 所有指标从原始 OHLCV 自己计算
+    trend (40分): 40 if close>MA5>MA10>MA20 else 20 if close>MA20 else 0
+    momentum (30分): ADR>3%=15 + vcp5<5%=15, ADR>2.5%=10 + vcp5<10%=10
+    volume (20分): vol_ratio>1.2=20, >1=10
+    position (10分): 5%<pct<20%=10, 0%<pct<30%=5
+    无100分上限
+    """
+    n = len(df)
+    if n < 30:
+        return None
+
+    close = df["close"].iloc[-1]
+    ma5  = df["close"].iloc[-5:].mean()
+    ma10 = df["close"].iloc[-10:].mean()
+    ma20 = df["close"].iloc[-20:].mean()
+
+    # ADR: 平均日波幅 / 收盘价 (%)，20日均值
+    hl = (df["high"] - df["low"]) / df["close"]
+    adr = hl.tail(20).mean() * 100
+
+    # VCP5: 5日紧密度（波幅收缩程度）
+    hl5 = hl.tail(5)
+    vcp5 = (hl5.max() - hl5.min()) / hl5.mean() * 100 if hl5.mean() > 0 else 0
+
+    # 量比
+    v5  = df["vol"].iloc[-5:].mean()
+    v20 = df["vol"].iloc[-20:].mean()
+    vol_ratio = v5 / v20 if v20 > 0 else 0
+
+    # 距MA20位置
+    pct = (close - ma20) / ma20 * 100
+
+    # 各项得分
+    trend = 40 if (close > ma5 > ma10 > ma20) else (20 if close > ma20 else 0)
+    mom_adr = 15 if adr > 3 else (10 if adr > 2.5 else 0)
+    mom_vcp = 15 if vcp5 < 5 else (10 if vcp5 < 10 else 0)
+    mom = mom_adr + mom_vcp
+    vol_s = 20 if vol_ratio > 1.2 else (10 if vol_ratio > 1 else 0)
+    pos = 10 if 5 < pct < 20 else (5 if 0 < pct < 30 else 0)
+    score = trend + mom + vol_s + pos
+
+    return {
+        "ts_code":   df["ts_code"].iloc[-1],
+        "trade_date": df["trade_date"].iloc[-1],
+        "close":     round(close, 2),
+        "ma5":       round(ma5, 2),
+        "ma10":      round(ma10, 2),
+        "ma20":      round(ma20, 2),
+        "adr":       round(adr, 3),
+        "vcp5":      round(vcp5, 3),
+        "vol_ratio": round(vol_ratio, 3),
+        "pct_ma20":  round(pct, 2),
+        "trend":     trend,
+        "mom_adr":   mom_adr,
+        "mom_vcp":   mom_vcp,
+        "mom":       mom,
+        "vol_s":     vol_s,
+        "pos":       pos,
+        "score":     score,
+    }
+
+
+# ============ 主逻辑 ============
+
 def main():
-    # 自动获取最近交易日，而非硬编码
-    trade_date = get_latest_trade_date()
-    if not trade_date:
+    global TRADE_DATE
+
+    print("=" * 60)
+    print("VCP1.1 实时选股 (基于 daily 原始数据)")
+    print("=" * 60)
+
+    # 1. 动态获取最近交易日
+    TRADE_DATE = get_latest_trade_date()
+    if not TRADE_DATE:
         print("[ERROR] 无法获取最近交易日，退出")
         return
-    print("=" * 60)
-    print(f"VCP1.1 实时选股 - tushare replay ({trade_date})")
-    print("=" * 60)
+    print(f"最近交易日: {TRADE_DATE}")
 
-    # Step 1: 获取全市场股票列表
-    print("\n[1/4] 获取全市场股票列表...")
-    market = requests.get(
-        f'{BASE_URL}/pro/daily_fullmarket',
-        params={'trade_date': trade_date, 'limit': 5000},
-        headers=headers, timeout=60
-    ).json()
-    stocks = [item['ts_code'] for item in market['data']]
-    print(f"  全市场股票数量: {len(stocks)}")
+    # 2. 获取全市场股票列表
+    stocks = get_stock_list(TRADE_DATE)
+    if not stocks:
+        print("[ERROR] 股票列表为空，退出")
+        return
+    print(f"全市场股票数: {len(stocks)}")
 
-    # Step 2: 并发获取 stk_factor 并计算评分
-    print(f"\n[2/4] 批量获取技术指标 (并发数=20)...")
-    all_scores = []
-    start_time = time.time()
-    completed = 0
+    # 3. 并发获取历史数据并计算评分
+    scores = []
+    failed = 0
+    from concurrent.futures import ThreadPoolExecutor, as_completed
 
-    with ThreadPoolExecutor(max_workers=20) as executor:
-        futures = {executor.submit(fetch_stk_factor, ts_code): ts_code for ts_code in stocks}
+    def process_stock(ts):
+        df = get_daily_history(ts, TRADE_DATE, lookback=65)
+        if df is None or len(df) < 30:
+            return None
+        result = calc_vcp_score(df)
+        if result:
+            return result
+        return None
 
+    print(f"开始计算 VCP1.1 评分（并发 {min(20, len(stocks))} 线程）...")
+    with ThreadPoolExecutor(max_workers=20) as pool:
+        futures = {pool.submit(process_stock, ts): ts for ts in stocks}
+        done = 0
         for future in as_completed(futures):
-            completed += 1
-            if completed % 500 == 0:
-                elapsed = time.time() - start_time
-                rate = completed / elapsed
-                eta = (len(stocks) - completed) / rate / 60
-                print(f"  进度: {completed}/{len(stocks)} ({completed/len(stocks)*100:.0f}%) ETA: {eta:.1f}min")
-
+            done += 1
+            if done % 500 == 0:
+                print(f"  已处理 {done}/{len(stocks)}...")
             result = future.result()
             if result:
-                all_scores.append(result)
+                scores.append(result)
+            else:
+                failed += 1
 
-    elapsed = time.time() - start_time
-    print(f"  完成: {len(all_scores)} 只有效数据 ({elapsed:.1f}秒, {len(stocks)/elapsed:.0f}股/秒)")
+    print(f"\n成功: {len(scores)}  失败/数据不足: {failed}")
 
-    if not all_scores:
-        print("[ERROR] 没有获取到任何数据！")
-        return
+    # 4. 转为 DataFrame
+    df_scores = pd.DataFrame(scores)
+    df_scores = df_scores.sort_values("score", ascending=False).reset_index(drop=True)
 
-    # Step 3: 保存完整评分缓存
-    print("\n[3/4] 保存评分缓存...")
-    scores_df = pd.DataFrame(all_scores)
+    # 5. 筛选 80-100 分（白皮书标准 89+，放宽到 80 以便展示更多候选）
+    df_picks = df_scores[df_scores["score"] >= 80].copy()
+    print(f"80分以上候选股: {len(df_picks)} 只")
 
-    cache_dir = r'D:\stock_report_system\backtest_cache'
-    os.makedirs(cache_dir, exist_ok=True)
-    cache_path = r'D:\stock_report_system\backtest_cache\scores_fullmarket.parquet'
-    scores_df['date_str'] = trade_date
+    # 6. 打印结果
+    print(f"\n{'='*90}")
+    print(f"VCP1.1 今日选股报告 | 日期: {TRADE_DATE} | 评分区间: 80-100分（无上限）")
+    print(f"{'='*90}")
+    print(f"{'代码':<12} {'评分':>5}  {'trend':>5}  {'mom':>4}  {'vol':>4}  {'pos':>4}  {'close':>7}  "
+          f"{'MA5':>7}  {'MA10':>7}  {'MA20':>7}  {'ADR%':>6}  {'VCP5%':>6}  {'量比':>6}  {'距MA20%':>7}")
+    print("-" * 115)
+    for _, r in df_picks.head(50).iterrows():
+        print(f"{r['ts_code']:<12} {r['score']:>5.0f}  {r['trend']:>5}  {r['mom']:>4}  {r['vol_s']:>4}  "
+              f"{r['pos']:>4}  {r['close']:>7.2f}  {r['ma5']:>7.2f}  {r['ma10']:>7.2f}  "
+              f"{r['ma20']:>7.2f}  {r['adr']:>6.3f}  {r['vcp5']:>6.3f}  "
+              f"{r['vol_ratio']:>6.3f}  {r['pct_ma20']:>7.2f}%")
 
+    # 7. 保存结果
+    out_dir = r"D:\stock_report_system\backtest_cache"
+    os.makedirs(out_dir, exist_ok=True)
+
+    # 保存 picks JSON
+    picks_path = os.path.join(out_dir, "vcp_picks_today.json")
+    with open(picks_path, "w", encoding="utf-8") as f:
+        json.dump({
+            "date": f"20{TRADE_DATE[:2]}-{TRADE_DATE[2:4]}-{TRADE_DATE[4:]}",
+            "trade_date": TRADE_DATE,
+            "strategy": "VCP1.1",
+            "score_range": "80-100",
+            "total_picks": len(df_picks),
+            "picks": df_picks.to_dict("records"),
+        }, f, ensure_ascii=False, indent=2)
+    print(f"\n结果已保存: {picks_path}")
+
+    # 保存完整分数表 parquet（追加到现有文件）
+    cache_path = os.path.join(out_dir, "scores_fullmarket.parquet")
+    df_scores["date_str"] = TRADE_DATE
     if os.path.exists(cache_path):
         try:
             existing = pd.read_parquet(cache_path)
-            existing = existing[existing.get('date_str', '') != trade_date]
-            combined = pd.concat([existing, scores_df], ignore_index=True)
+            existing = existing[existing["date_str"] != TRADE_DATE]
+            combined = pd.concat([existing, df_scores], ignore_index=True)
         except Exception:
-            combined = scores_df
+            combined = df_scores
     else:
-        combined = scores_df
-
+        combined = df_scores
     combined.to_parquet(cache_path, index=False)
-    print(f"  评分缓存已更新: {cache_path} ({len(combined)} 条记录)")
+    print(f"完整分数已归档: {cache_path}")
 
-    # Step 4: 选股结果
-    print(f"\n[4/4] VCP1.1 选股结果 (89-100分)")
-    print("=" * 60)
+    # 8. 生成 HTML 报告（调用独立脚本）
+    try:
+        import subprocess, sys as _sys
+        result = subprocess.run(
+            [_sys.executable, r"D:\stock_report_system\gen_vcp_report.py"],
+            capture_output=True, text=True, encoding="utf-8", timeout=120
+        )
+        if result.returncode == 0:
+            print("HTML 报告已生成")
+        else:
+            print(f"[WARN] HTML报告生成失败: {result.stderr[:200]}")
+    except Exception as e:
+        print(f"[WARN] HTML报告生成失败: {e}")
 
-    # 分数分布
-    bins = [0, 40, 60, 80, 89, 100, 200]
-    labels = ['<40', '40-60', '60-80', '80-89', '89-100', '100+']
-    scores_df['score_bin'] = pd.cut(scores_df['score'], bins=bins, labels=labels, right=False)
-    print("\n分数分布:")
-    for bin_label in labels:
-        count = (scores_df['score_bin'] == bin_label).sum()
-        pct = count / len(scores_df) * 100
-        print(f"  {bin_label}: {count} ({pct:.1f}%)")
-
-    # 筛选 89-100 分（VCP1.1无上限）
-    picks_df = scores_df[scores_df['score'] >= 89].copy()
-    picks_df = picks_df.sort_values('score', ascending=False)
-
-    print(f"\n候选股 (89-100分): {len(picks_df)} 只")
-    for _, row in picks_df.iterrows():
-        trend_ok = 'Y' if row['close'] > row['ma5'] > row['ma10'] > row['ma20'] else 'N'
-        adr = row['range_20d'] / 20
-        print(f"  {row['ts_code']:<12} {row['score']:>5.1f}分  close={row['close']:.2f}  "
-              f"MA20={row['ma20']}  趋势={trend_ok}  vol={row['vol_ratio']:.2f}  ADR={adr:.2f}%")
-
-    # 保存 picks 到 JSON
-    picks_path = r'D:\stock_report_system\backtest_cache\vcp_picks_today.json'
-    with open(picks_path, 'w', encoding='utf-8') as f:
-        json.dump({
-            'date': f'20{trade_date[:2]}-{trade_date[2:4]}-{trade_date[4:]}',
-            'trade_date': trade_date,
-            'picks': picks_df.to_dict('records'),
-            'total': len(picks_df),
-            'strategy': 'VCP1.1',
-            'score_range': '89-100',
-            'data_source': 'tushare replay stk_factor API'
-        }, f, ensure_ascii=False, indent=2)
-    print(f"\n选股结果已保存: {picks_path}")
-
-    return picks_df
-
-
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()
